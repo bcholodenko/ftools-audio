@@ -14,7 +14,7 @@ file** (ECU 0x783, `sw_part_type = CARCFG`). Other layouts can be added; see
 | Vehicle | Audio system | Status |
 |---|---|---|
 | 2016 Ford Explorer Platinum | Sony Audio System (amp strategy GB5T-14C589-BH, car config GB5T-14C656-BD) | **Tested** |
-| 2016–2019 Ford Explorer Platinum | Sony Audio System | Expected to work (same amplifier family); not yet confirmed |
+| 2016–2019 Ford Explorer | Sony Audio System | Expected to work (same amplifier family); not yet confirmed |
 
 Other vehicles and DSPs are untested. The tool checks the file type and refuses
 files it doesn't recognise unless you pass `--force`.
@@ -221,8 +221,8 @@ FTOOLS_AUDIO_TEST_VBF=/path/to/file.VBF pytest
 
 ## Disclaimer
 
-* No Affiliation: This project is completely independent and has no affiliation, association, authorization, endorsement, or official connection with Ford Motor Company, Lincoln Motor Company, Mazda Motor Corporation, Volvo Car Corporation, Jaguar Land Rover (JLR), Geely Auto, or any of their subsidiaries or affiliates.
-* Trademarks: All product names, logos, brands, and trademarks (including "Ford", "Lincoln", "Mazda", "Volvo", "Jaguar", "Land Rover", "Geely", and ".vbf") are the property of their respective owners. Their use in this project is strictly for asset identification and compatibility purposes and does not imply any endorsement or relationship.
+* No Affiliation: This project is completely independent and has no affiliation, association, authorization, endorsement, or official connection with Ford Motor Company, Lincoln Motor Company, Mazda Motor Corporation, Volvo Car Corporation, Jaguar Land Rover (JLR), Geely Auto, Sony Group Corporation, or any of their subsidiaries or affiliates.
+* Trademarks: All product names, logos, brands, and trademarks (including "Ford", "Lincoln", "Mazda", "Volvo", "Jaguar", "Land Rover", "Geely", "Sony", and ".vbf") are the property of their respective owners. Their use in this project is strictly for asset identification and compatibility purposes and does not imply any endorsement or relationship.
 * Use at Your Own Risk: This software is provided "as is" without warranty of any kind. The author assumes no responsibility for any damage, data loss, or bricked hardware caused by the use or misuse of this tool. Use of this software may void your vehicle's warranty.
 
 ## License
