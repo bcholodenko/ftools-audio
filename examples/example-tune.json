@@ -1,0 +1,26 @@
+{
+  "_comment": "Example only. Every section is optional; anything omitted is left as it is in the base file.",
+  "both_modes": {
+    "levels_delta_db": {
+      "front_left_tweeter": -2.0,
+      "front_right_tweeter": -2.0,
+      "rear_left_door": -6.0,
+      "rear_right_door": -6.0
+    },
+    "delay_delta_units": {
+      "front_left_door": 40,
+      "front_left_tweeter": 40
+    },
+    "eq": {
+      "5": {"type": "peak", "freq": 80, "q": 2.0, "gain_db": -3.0},
+      "6": {"type": "flat"}
+    }
+  },
+  "modes": {
+    "A": {"levels_db": {"center": 0.0}},
+    "B": {"levels_db": {"center": 0.0}}
+  },
+  "output_filters": {
+    "3": {"type": "highpass", "freq": 3500, "q": 0.707}
+  }
+}
