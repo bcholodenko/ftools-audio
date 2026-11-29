@@ -106,9 +106,10 @@ Every section is optional. Outputs are named (see `ftools-audio decode`).
   `flat` (pass-through) and `mute`.
 - **Lists or dicts:** `eq` and `output_filters` accept a list (position =
   index, `null` = leave alone) or a dict keyed by index.
-- **Delays:** `delay_ms` and `delay_delta_ms` also exist, but the delay unit is
-  not yet verified (see [Status](#status-of-the-decoded-layout)), so prefer the
-  `*_units` keys.
+- **Delays:** one unit is one sample at 44.1 kHz (22.7 µs); `delay_ms` and
+  `delay_delta_ms` convert for you. The amp **mutes** an output whose delay is
+  above its range (somewhere between 630 and 754), so delays are capped at 630
+  units (14.3 ms), the highest factory value.
 - **Filter accuracy:** filters are designed with the RBJ Audio EQ Cookbook
   formulas at 44.1 kHz. Regenerating existing factory filters from their
   decoded settings reproduces the stored coefficients to within 1 LSB of Q8.24,
@@ -153,7 +154,7 @@ A complete example is in [`examples/example-tune.json`](examples/example-tune.js
 | Q | 0.2 to 20 |
 | Frequency | 15 Hz to 20 kHz |
 | Tweeter high-pass (output filter 3) | ≥ 1.5 kHz, and it can't be replaced by a non-high-pass filter |
-| Delay | 0 to 2000 units |
+| Delay | 0 to 630 units; larger values mute the output |
 | FIR bank peak gain | ≤ +12 dB, and no more than +6 dB above the original bank |
 | FIR `eq` accuracy | within 1.5 dB of the requested response |
 | All filters | must be stable |
@@ -181,8 +182,16 @@ ftools-audio analyze \
   --both pos1.m4a pos2.m4a pos3.m4a pos4.m4a pos5.m4a \
   --left left.m4a --right right.m4a \
   --lr left_then_right.m4a \
-  --target reference -o result.json --plot result.png
+  --target reference -o result.json --plot result.png \
+  --mic-cal imm6c_1234567.txt          # optional
 ```
+
+**Calibrated microphones.** `--mic-cal` reads the microphone's calibration
+file (Dayton iMM-6C/UMM-6, miniDSP UMIK and REW-style `.txt` files: one
+`frequency dB` pair per line; header lines are ignored) and removes the
+microphone's own response from the results. With a USB-C phone microphone such
+as the iMM-6C, record with an app that saves uncompressed WAV and has automatic
+gain control and noise suppression switched off.
 
 Targets: `reference` (+4 dB bass shelf, −0.7 dB/octave above 1 kHz), `car`
 (+8 dB, −1.2 dB/octave) and `flat`. EQ suggestions are a starting point; boosts
@@ -203,10 +212,10 @@ not from documentation.
 | Other output names (center, rear, sub, mid, rear tweeters) | Assumed from values and pairing |
 | Main 7-band EQ per mode, coefficient layout | Verified (exact reproduction) |
 | Per-output filter chain, coefficient layout | Verified (exact reproduction); which output each filter feeds is partly assumed |
-| Which mode (A/B) corresponds to which menu setting | Unknown |
-| Delay table unit | **Unverified.** The default assumes one sample at 44.1 kHz |
+| Which mode (A/B) corresponds to which menu setting | Likely: A = Stereo, B = Surround (a mode-B-only change was heard only in Surround) |
+| Delay table unit | One sample at 44.1 kHz, verified by an in-car timing test. Values above 630–754 mute the output |
 | FIR banks: location, length, Q8.24 format | Verified (stock banks decode as clean minimum- and linear-phase filters) |
-| FIR banks: which output each bank feeds | Unknown |
+| FIR banks: which output each bank feeds | 2016 Explorer (mute tests): 1 sub, 2 rear doors, 3 center (likely), 6 cargo surround, 7 front tweeters; front doors unresolved |
 | Volume curve and limiter tables | Not decoded |
 
 ## Contributing
