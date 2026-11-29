@@ -303,18 +303,50 @@ def suggest_peaks(freqs, measured_db, target_db, n: int = 3, max_boost: float = 
     return out
 
 
+def load_mic_cal(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
+    """Read a microphone calibration file (Dayton, miniDSP, REW style).
+
+    Lines holding at least two numbers are read as ``frequency  dB [phase]``;
+    headers such as ``"Sens Factor =..."`` or ``*`` comments are skipped.  The
+    file gives the microphone's own response, which is subtracted from
+    measurements.
+    """
+    fs, db = [], []
+    for line in Path(path).read_text(errors="replace").splitlines():
+        parts = line.replace(",", " ").replace(";", " ").split()
+        try:
+            f, d = float(parts[0]), float(parts[1])
+        except (ValueError, IndexError):
+            continue
+        if f > 0:
+            fs.append(f)
+            db.append(d)
+    if len(fs) < 2:
+        raise ValueError(f"{path}: no 'frequency dB' lines found in calibration file")
+    order = np.argsort(fs)
+    return np.asarray(fs)[order], np.asarray(db)[order]
+
+
+def mic_correction_db(cal: tuple[np.ndarray, np.ndarray], freqs) -> np.ndarray:
+    """Microphone response at ``freqs`` (log-frequency interpolation, edges held)."""
+    cf, cd = cal
+    return np.interp(np.log10(np.asarray(freqs, float)), np.log10(cf), cd)
+
+
 def analyze(both_files, left_file=None, right_file=None, target: str = "reference",
-            lr_file=None) -> dict:
+            lr_file=None, mic_cal: str | Path | None = None) -> dict:
     freqs = np.geomspace(20, 20000, 400)
+    corr = mic_correction_db(load_mic_cal(mic_cal), freqs) if mic_cal else 0.0
     curves, irs = {}, {}
     for p in both_files:
         h = impulse_response(load_audio(p))
         irs[str(p)] = h
-        curves[str(p)] = smoothed_db(h, freqs)
+        curves[str(p)] = smoothed_db(h, freqs) - corr
     avg = normalise(power_average_db(list(curves.values())), freqs)
     tgt = target_curve(freqs, target)
     result = {
         "target": target,
+        "mic_cal": str(mic_cal) if mic_cal else None,
         "third_octave": {str(c): {"measured_db": round(float(np.interp(c, freqs, avg)), 2),
                                   "target_db": round(float(np.interp(c, freqs, tgt)), 2)}
                          for c in THIRD_OCTAVES},
