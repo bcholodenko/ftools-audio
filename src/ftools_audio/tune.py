@@ -54,7 +54,7 @@ class Limits:
     min_freq: float = 15.0
     max_freq: float = 20000.0
     tweeter_hp_min_hz: float = 1500.0   # applies to output filter 3
-    max_delay_units: int = 2000
+    max_delay_units: int = 630         # highest factory value; larger values muted the output in tests
     max_fir_error_db: float = 1.5       # allowed deviation of an FIR "eq" edit from its goal
 
     @classmethod
