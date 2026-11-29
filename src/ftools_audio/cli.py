@@ -204,7 +204,9 @@ def cmd_signals(a) -> int:
 
 def cmd_analyze(a) -> int:
     from .measure import analyze, save_json
-    r = analyze(a.both, a.left, a.right, target=a.target, lr_file=a.lr)
+    r = analyze(a.both, a.left, a.right, target=a.target, lr_file=a.lr, mic_cal=a.mic_cal)
+    if a.mic_cal:
+        print(f"microphone calibration: {a.mic_cal}")
     print(f"{'Hz':>7s} {'measured':>9s} {'target':>7s} {'diff':>6s}")
     for f, row in r["third_octave"].items():
         d = row["measured_db"] - row["target_db"]
@@ -294,6 +296,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--right", help="recording of CarCal_3_right (centre position)")
     s.add_argument("--lr", help="recording of CarCal_5_left_then_right (best for L/R timing)")
     s.add_argument("--target", default="reference", choices=["reference", "car", "flat"])
+    s.add_argument("--mic-cal", help="microphone calibration file (e.g. Dayton iMM-6C .txt); "
+                                     "its response is subtracted from the measurements")
     s.add_argument("-o", "--output", help="write results as JSON")
     s.add_argument("--plot", help="write a PNG plot (needs matplotlib)")
     s.set_defaults(fn=cmd_analyze)
