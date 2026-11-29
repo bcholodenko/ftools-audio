@@ -17,7 +17,7 @@ Inside a slot (offsets relative to the slot start):
 
 =========  =====================================================================
 +0x0210    26 x Q8.24 linear gains: 13 outputs for mode A then 13 for mode B
-+0x0280    26 x int32 delays, same order (unit not yet verified; see DELAY_UNIT_US)
++0x0280    26 x int32 delays, same order (one sample at 44.1 kHz; see DELAY_UNIT_US)
 +0x02F0    14 biquads, layout b0 b1 b2 -a1 -a2: 7-band EQ mode A, then mode B
 +0x2B1C    FIR banks: 5 x 512 + 3 x 256 Q8.24 taps (see fir.py)
 +0x5F20    18 biquads, layout b2 b1 b0 -a2 -a1: per-output crossover/EQ chain
@@ -57,10 +57,11 @@ EQ_BANDS_PER_MODE = 7
 OUTPUT_FILTER_COUNT = 18
 FIR_LENGTHS = (512, 512, 512, 512, 512, 256, 256, 256)
 
-#: Delay unit.  NOT VERIFIED: phone measurements so far fit one sample at
-#: 44.1 kHz (22.7 us) better than two, but were too noisy to be sure.  Use
-#: ``delay_units`` in tune files when exactness matters, and measure with the
-#: CarCal_5_left_then_right track to confirm.
+#: Delay unit: one sample at 44.1 kHz (22.7 us).  In-car test (2016 Explorer):
+#: setting the front-left tweeter from 157 to 0 moved its arrival 4.2 ms earlier
+#: (expected 3.6 ms; a 10 us unit could not exceed 1.6 ms).  Values above the
+#: valid range (somewhere between 630 and 754) MUTE the output, so tune.Limits
+#: caps delays at 630, the highest factory value.
 DELAY_UNIT_US = 1e6 / 44100.0
 
 
