@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
+import numpy as np
 import json
 import os
 from pathlib import Path
@@ -146,3 +147,61 @@ def test_real_file_roundtrip():
     v = Vbf.from_bytes(raw)
     assert v.to_bytes() == raw
     DspTune(v).decode()
+
+
+def test_delay_over_limit_message(carcfg):
+    import pytest
+    from ftools_audio.dspamp import DspTune
+    from ftools_audio.tune import apply_tune, SafetyError
+    with pytest.raises(SafetyError, match="mutes an output"):
+        apply_tune(DspTune(carcfg), {"both_modes": {"delay_units": {"front_left_door": 700}}})
+
+
+def test_fir_and_filter_hints_in_decode(carcfg):
+    from ftools_audio.dspamp import DspTune
+    d = DspTune(carcfg).decode()
+    assert d["fir_banks"][1]["hint"].startswith("subwoofer + front doors")
+    assert d["output_filters"][6]["hint"] == "front doors (confirmed)"
+
+
+def test_raw_scale_down_allowed_and_guarded(carcfg):
+    import pytest
+    from ftools_audio.dspamp import DspTune
+    from ftools_audio.tune import apply_tune, SafetyError, Limits
+    dt = DspTune(carcfg)
+    dt.set_raw(0x6B18, [0.5, 0.25, 1.0, 2.0])
+    log = apply_tune(dt, {"raw": [{"offset": "0x6B18", "count": 4, "scale": 0.5}]})
+    assert np.allclose(dt.get_raw(0x6B18, 4), [0.25, 0.125, 0.5, 1.0], atol=1e-6) and log
+    with pytest.raises(SafetyError, match="only attenuation"):
+        apply_tune(dt, {"raw": [{"offset": "0x6B18", "count": 4, "scale": 1.5}]})
+    with pytest.raises(SafetyError, match="needs --unsafe"):
+        apply_tune(dt, {"raw": [{"offset": "0x6B18", "values": [1.0]}]})
+    with pytest.raises(SafetyError, match="overlaps the decoded"):
+        apply_tune(dt, {"raw": [{"offset": "0x0210", "count": 2, "scale": 0.5}]})
+    apply_tune(dt, {"raw": [{"offset": "0x6B18", "values": [1.0]}]}, Limits.unsafe())
+    assert abs(dt.get_raw(0x6B18, 1)[0] - 1.0) < 1e-6
+
+
+def test_solo_groups():
+    import pytest
+    from ftools_audio.solo import GROUPS, kept_outputs
+    from ftools_audio.dspamp import OUTPUT_KEYS
+    all_keys = [o for outs in GROUPS.values() for o in outs]
+    assert sorted(all_keys) == sorted(OUTPUT_KEYS)          # every output belongs to one group
+    assert kept_outputs(["sub", "front-doors"]) == {"subwoofer", "front_left_door", "front_right_door"}
+    with pytest.raises(ValueError):
+        kept_outputs(["woofer"])
+    with pytest.raises(ValueError):
+        kept_outputs([])
+
+
+def test_apply_warns_on_old_output_names(tmp_path, capsys):
+    from ftools_audio.cli import _uses_front_names
+    assert _uses_front_names({"modes": {"A": {"levels_db": {"front_left_door": 1}}}})
+    assert not _uses_front_names({"modes": {"A": {"levels_db": {"center": 1}}}})
+
+
+def test_subwoofer_delay_ceiling():
+    from ftools_audio.tune import Limits
+    assert Limits().output_max_delay_units["subwoofer"] == 89
+    assert Limits.unsafe().output_max_delay_units == {}
