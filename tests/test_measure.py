@@ -85,4 +85,153 @@ def test_analyze_applies_mic_cal(tmp_path):
     fixed = measure.analyze([rec], mic_cal=cal)
     d8 = fixed["third_octave"]["8000"]["measured_db"] - plain["third_octave"]["8000"]["measured_db"]
     d1 = fixed["third_octave"]["1000"]["measured_db"] - plain["third_octave"]["1000"]["measured_db"]
-    assert abs(d8 + 6) < 0.5 and abs(d1) < 0.5
+    # curves are aligned to the target by best fit, so check the shape change
+    assert abs((d8 - d1) + 6) < 0.5
+
+
+def test_compare_command(tmp_path, capsys):
+    from ftools_audio.cli import main
+    files = measure.generate_signals(tmp_path)
+    y = _record(files[0])
+    a, b = tmp_path / "a.wav", tmp_path / "b.wav"
+    for path, g in ((a, 0.4), (b, 0.2)):
+        wavfile.write(path, measure.FS, (y / np.abs(y).max() * g * 32767).astype(np.int16))
+    assert main(["compare", str(a), str(b)]) == 0
+    out = capsys.readouterr().out
+    assert "average change by region" in out and "presence" in out
+
+
+def test_polarity_compare_finds_inverted_bass(tmp_path):
+    files = measure.generate_signals(tmp_path)
+    sr, x = wavfile.read(files[0])
+    x = x[:, 0].astype(float) if x[:, 0].any() else x[:, 1].astype(float)
+    lo = design("lowpass", 100, 0.707, 0)
+    hi = design("highpass", 1000, 0.707, 0)
+    bass = lfilter([lo.b0, lo.b1, lo.b2], [1, lo.a1, lo.a2], x)
+    top = lfilter([hi.b0, hi.b1, hi.b2], [1, hi.a1, hi.a2], x)
+    pad = np.zeros(12345)
+    rec_a = np.concatenate([pad, bass + top])
+    rec_b = np.concatenate([pad, -bass + top])
+    r = measure.polarity_compare(rec_a, rec_b)
+    by = {tuple(row["band_hz"]): row for row in r["bands"]}
+    assert by[(30, 50)]["verdict"] == "inverted"
+    assert by[(3000, 8000)]["verdict"] == "unchanged"
+
+
+def test_analyze_aligns_to_target_and_reports_error(tmp_path):
+    import numpy as np
+    from ftools_audio import measure
+    paths = measure.generate_signals(tmp_path)
+    both = [p for p in paths if "both" in p.name or "sweep" in p.name][0]
+    r = measure.analyze([both], target="flat")
+    rows = r["third_octave"]
+    diffs = [rows[f]["measured_db"] - rows[f]["target_db"] for f in rows if 100 <= float(f) <= 10000]
+    assert abs(np.mean(diffs)) < 1.0      # best-fit alignment, not a fixed 500 Hz-2 kHz reference
+    assert "rms_error_db" in r and r["rms_error_db"] >= 0
+
+
+def test_pair_detects_cancellation_and_suggests_fix():
+    import numpy as np
+    from ftools_audio.measure import pair_from_levels
+    f = np.array([40, 50, 63, 80, 100, 125, 160, 200], float)
+    a = np.full(f.shape, 50.0); b = np.full(f.shape, 50.0)
+    tau = 4e-3                                   # B arrives 4 ms late
+    p = 20 * np.log10(np.abs(10 ** 2.5 + 10 ** 2.5 * np.exp(-2j * np.pi * f * tau)))
+    r = pair_from_levels(a, b, p, bands=f, fit=(40, 200))
+    v = {row["band_hz"]: row["verdict"] for row in r["bands"]}
+    assert v[125.0] == "CANCELS"                 # 125 Hz * 4 ms = half a cycle
+    best = min(r["options"], key=lambda o: o["roughness_db"])
+    assert best["roughness_db"] < r["now"]["roughness_db"]
+    assert any(abs(abs(o["delay_b_ms"]) - 4.0) <= 0.5 or o["invert_b"] for o in r["options"])
+
+
+def test_seats_analysis(tmp_path):
+    from ftools_audio import measure
+    paths = measure.generate_signals(tmp_path)
+    both = [p for p in paths if "both" in p.name or "sweep" in p.name][0]
+    r = measure.seats_analysis({"driver": [both], "passenger": [both]}, target="flat",
+                               weights={"driver": 2})
+    assert r["seats"]["driver"]["weight"] > r["seats"]["passenger"]["weight"]
+    assert all(row["spread_db"] < 0.01 for row in r["third_octave"].values())   # same file: no spread
+    assert r["combined_error_db"] == r["seats"]["driver"]["rms_error_db"]
+
+
+def test_timing_finds_relative_delay(tmp_path):
+    import numpy as np
+    from scipy.signal import butter, sosfiltfilt
+    from scipy.io import wavfile
+    from ftools_audio import measure
+    paths = measure.generate_signals(tmp_path)
+    tr = [p for p in paths if "6_timing" in p.name][0]
+    fs, x = wavfile.read(tr); x = x[:, 0].astype(float) / 32767
+    hi = sosfiltfilt(butter(4, 6000, "high", fs=fs, output="sos"), x)     # "tweeters"
+    lo = sosfiltfilt(butter(4, 1500, "low", fs=fs, output="sos"), x)      # a woofer group
+
+    def record(path, group_delay, start_pad):
+        d_tw = 50
+        y = np.zeros(len(x) + 2000)
+        y[d_tw:d_tw + len(x)] += hi
+        y[group_delay:group_delay + len(x)] += lo
+        y = np.concatenate([np.zeros(start_pad), y, np.zeros(3000)])   # random recording start
+        wavfile.write(path, fs, (y * 0.5 * 32767).astype(np.int16))
+
+    record(tmp_path / "a.wav", 150, 1234)
+    record(tmp_path / "b.wav", 194, 777)            # B arrives 44 samples (~1.0 ms) after A
+    r = measure.timing_analysis({"a": [tmp_path / "a.wav"], "b": [tmp_path / "b.wav"]}, fit=(100, 1000))
+    ta, tb = r["groups"]["a"]["arrival_ms"][0], r["groups"]["b"]["arrival_ms"][0]
+    assert abs((tb - ta) - 44 / fs * 1000) < 0.1
+    assert abs(ta - (150 - 50) / fs * 1000) < 0.1     # relative to the tweeter reference
+    best = r["pairs"][0]["best"]
+    assert not best["invert_b"] and abs(best["delay_b_ms"] + 1.0) < 0.15   # advance B by ~1 ms
+
+
+def test_seats_cli_writes_json(tmp_path):
+    import json
+    from ftools_audio import measure
+    from ftools_audio.cli import main
+    paths = measure.generate_signals(tmp_path)
+    both = str([p for p in paths if "both" in p.name][0])
+    out = tmp_path / "s.json"
+    assert main(["seats", "--seat", "driver", both, "--seat", "rear", both, "--target", "flat", "-o", str(out)]) == 0
+    assert "combined_error_db" in json.loads(out.read_text())
+
+
+def test_timing_corrects_a_recording_made_louder(tmp_path):
+    import numpy as np
+    from scipy.signal import butter, sosfiltfilt
+    from scipy.io import wavfile
+    from ftools_audio import measure
+    paths = measure.generate_signals(tmp_path)
+    tr = [p for p in paths if "6_timing" in p.name][0]
+    fs, x = wavfile.read(tr); x = x[:, 0].astype(float) / 32767
+    hi = sosfiltfilt(butter(4, 6000, "high", fs=fs, output="sos"), x)
+    lo = sosfiltfilt(butter(4, 1500, "low", fs=fs, output="sos"), x)
+
+    def record(path, d, gain, pad):
+        y = np.zeros(len(x) + 2000); y[50:50 + len(x)] += hi; y[d:d + len(x)] += lo
+        y = np.concatenate([np.zeros(pad), y, np.zeros(3000)]) * gain
+        wavfile.write(path, fs, (y * 0.05 * 32767).astype(np.int16))
+    for g, d in (("a", 150), ("b", 194)):
+        for k, pad in enumerate((500, 900)):
+            record(tmp_path / f"{g}{k}.wav", d, 20.0 if (g, k) == ("a", 0) else 1.0, pad)   # a0 made 26 dB louder
+    r = measure.timing_analysis({"a": [tmp_path / "a0.wav", tmp_path / "a1.wav"],
+                                 "b": [tmp_path / "b0.wav", tmp_path / "b1.wav"]}, fit=(100, 1000))
+    assert len(r["warnings"]) == 1 and "a recording 1" in r["warnings"][0]
+
+
+def test_fit_corrects_shared_bump_only():
+    import numpy as np
+    from ftools_audio import fit
+    f = fit.FREQS
+    from ftools_audio.measure import target_curve
+    tgt = target_curve(f, "flat")
+    bump = 6 * np.exp(-0.5 * (np.log2(f / 1000) / 0.4) ** 2)       # broad +6 dB at 1 kHz at every seat
+    narrow = 8 * np.exp(-0.5 * (np.log2(f / 3000) / 0.05) ** 2)    # narrow +8 dB at one seat only
+    curves = [tgt + bump, tgt + bump + narrow, tgt + bump * 1.1]
+    corr, _ = fit.correction_curve(curves, tgt, (200, 8000))
+    peaks = fit.fit_peaks(corr, (200, 8000))
+    assert peaks and abs(peaks[0]["freq"] - 1000) < 200 and peaks[0]["gain_db"] < -3
+    assert all(abs(p["freq"] - 3000) > 500 for p in peaks)           # the one-seat peak is left alone
+    dip = -10 * np.exp(-0.5 * (np.log2(f / 500) / 0.3) ** 2)        # a deep dip everywhere: never boosted
+    corr2, _ = fit.correction_curve([tgt + dip] * 3, tgt, (200, 8000))
+    assert corr2.max() < 0.5
