@@ -4,6 +4,7 @@
 Tune file sketch (every section optional; omitted values are left alone)::
 
     {
+      "output_names": 2,
       "both_modes": {
         "levels_db":       {"front_right_tweeter": 1.0},
         "levels_delta_db": {"subwoofer": 3},
@@ -26,7 +27,7 @@ peak/lowshelf/highshelf/lowpass/highpass/flat/mute.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .biquad import Biquad, design, pack_words
 from pathlib import Path
@@ -55,13 +56,20 @@ class Limits:
     max_freq: float = 20000.0
     tweeter_hp_min_hz: float = 1500.0   # applies to output filter 3
     max_delay_units: int = 630         # highest factory value; larger values muted the output in tests
+    # Per-output delay ceilings below the general one. The subwoofer has played
+    # at up to 89 units but went silent at 122 in testing (Dec 2026):
+    # its delay line is shorter. Raise only after a test shows it plays.
+    output_max_delay_units: dict = field(default_factory=lambda: {"subwoofer": 89})
     max_fir_error_db: float = 1.5       # allowed deviation of an FIR "eq" edit from its goal
+    raw_max_scale: float = 1.0          # raw table edits may only scale down (attenuate)
+    raw_allow_set: bool = False         # writing arbitrary raw values needs --unsafe
 
     @classmethod
     def unsafe(cls) -> "Limits":
         return cls(max_level_db=24, max_level_increase_db=48, max_boost_db=24, min_q=0.05,
                    max_q=100, min_freq=1, max_freq=21000, tweeter_hp_min_hz=0,
-                   max_delay_units=100000, max_fir_error_db=100)
+                   max_delay_units=100000, max_fir_error_db=100, raw_max_scale=4.0,
+                   raw_allow_set=True, output_max_delay_units={})
 
 
 def _items(spec, count: int):
@@ -149,7 +157,15 @@ def apply_tune(dt: DspTune, tune: dict, limits: Limits | None = None) -> list[st
             if o not in OUTPUT_KEYS:
                 raise SafetyError(f"unknown output {o!r}")
             if not 0 <= u <= lim.max_delay_units:
-                raise SafetyError(f"mode {m} {o}: delay {u} outside 0..{lim.max_delay_units}")
+                raise SafetyError(f"mode {m} {o}: delay {u} outside 0..{lim.max_delay_units} units. "
+                                  "The amp mutes an output whose delay is above its range "
+                                  "(somewhere between 630 and 754 units), so values above "
+                                  "the factory maximum of 630 are refused.")
+            omax = lim.output_max_delay_units.get(o)
+            if omax is not None and u > omax:
+                raise SafetyError(f"mode {m} {o}: delay {u} units is above {omax}, the highest value "
+                                  f"known to play on this output (a {o} delay of 122 went silent). "
+                                  "Test a higher value with --unsafe and check it still plays.")
             cur = dt.get_delay_units(m, o)
             if cur != u:
                 dt.set_delay_units(m, o, u)
@@ -181,7 +197,48 @@ def apply_tune(dt: DspTune, tune: dict, limits: Limits | None = None) -> list[st
 
     for idx, spec in _items(tune.get("fir_banks"), len(FIR_LENGTHS)):
         log.extend(_apply_fir(dt, idx, spec, lim, base_dir=tune.get("_base_dir")))
+    for spec in tune.get("raw") or []:
+        log.extend(_apply_raw(dt, spec, lim))
     return log
+
+
+def _apply_raw(dt: DspTune, spec: dict, lim: Limits) -> list[str]:
+    """Experimental edits of undecoded tables (slot-relative Q8.24 words).
+
+    By default only scaling *down* (0 <= scale <= 1) is allowed, never inside
+    a decoded region; ``values`` (set words directly) needs --unsafe.
+    """
+    from .dspamp import DECODED_REGIONS, SLOT_SIZE
+    off = int(str(spec["offset"]), 0)
+    if "values" in spec:
+        count = len(spec["values"])
+    else:
+        count = int(spec["count"])
+    end = off + 4 * count
+    if off % 4 or off < 0 or end > SLOT_SIZE or count < 1:
+        raise SafetyError(f"raw {off:#06x}: must be word-aligned, inside the slot and non-empty")
+    for lo, hi, name in DECODED_REGIONS:
+        if off < hi and end > lo:
+            raise SafetyError(f"raw {off:#06x}-{end:#06x} overlaps the decoded {name} "
+                              f"({lo:#06x}-{hi:#06x}); use the regular tune keys for those")
+    old = dt.get_raw(off, count)
+    if np.isnan(old).any():
+        raise SafetyError(f"raw {off:#06x}: range contains unused (0xFFFFFFFF) words")
+    if "values" in spec:
+        if not lim.raw_allow_set:
+            raise SafetyError("raw 'values' writes arbitrary data and needs --unsafe; "
+                              "use 'scale' (0..1) for a safe experiment")
+        new = np.asarray(spec["values"], float)
+        what = "set"
+    else:
+        f = float(spec["scale"])
+        if not 0 <= f <= lim.raw_max_scale:
+            raise SafetyError(f"raw {off:#06x}: scale {f} outside 0..{lim.raw_max_scale} "
+                              "(only attenuation is allowed without --unsafe)")
+        new = old * f
+        what = f"scale x{f:g}"
+    dt.set_raw(off, new)
+    return [f"raw {off:#06x}-{end - 1:#06x} ({count} words): {what}"]
 
 
 def _load_taps(spec: dict, base_dir) -> np.ndarray:
